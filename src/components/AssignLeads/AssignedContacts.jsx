@@ -1,0 +1,783 @@
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import LoaderComponent from "@components/common/LoaderComponent.jsx";
+import { useTable, usePagination, useSortBy } from 'react-table';
+import apiInstance from "@api/apiInstance";
+import { CircleX, Search, SearchX, Columns3, UserPen, Undo2 , Trash } from "lucide-react";
+import Select, { components } from 'react-select';
+import makeAnimated from 'react-select/animated';
+import DateRangePicker from "@common/DateRangePicker";
+import { useSearchParams } from 'react-router-dom';
+
+const AssignedContacts = ({ switchState, activeUserData, filterVisible, setSwitchState, setSelectedRow, setUpdateModalOpen }) => {
+  const [loaderActive, setLoaderActive] = useState(false);
+  const [daterange, setDaterange] = useState({
+    startDate: null,
+    endDate: null,
+  });
+  const [usersData, setUsersData] = useState(null);
+  const [searchParams] = useSearchParams();
+  const [activeFilter, setActiveFilter] = useState(null);
+  const [renderedFilter, setRenderedFilter] = useState(null);
+  const [dropdownData, setDropdownData] = useState(null);
+  const [tableData, setTableData] = useState([]);
+  const [totalRecords, setTotalRecords] = useState(0);
+  const [totalPages, setTotalPages] = useState(0);
+  const [currentPage, setCurrentPage] = useState(1);
+  const [rowsPerPage, setRowsPerPage] = useState(10);
+  const [isColumnDropdownOpen, setIsColumnDropdownOpen] = useState(false);
+  const [checkedLeads, setCheckedLeads] = useState([]);
+  const [isModalOpen, setIsModalOpen] = useState(false);
+  const [remark, setRemark] = useState(null);
+  const [assignTo, setAssignTo] = useState(null);
+  const [roundRobinUsers, setRoundRobinUsers] = useState([]);
+  const [isRoundRobin, setIsRoundRobin] = useState(false);
+  const [filterSelectedValues, setSelectedValues] = useState({
+    language: [],
+    state: [],
+    option_type: [],
+    amount_range: [],
+    utc: [],
+    start_date: null,
+    end_date: null,
+    users: [],
+    lead_id: null,
+    phone: null
+  });
+
+  const [columnVisibility, setColumnVisibility] = useState({
+    ID: true,
+    phone: true,
+    form_id: true,
+    assigned_at: true,
+    assigned_by_name: true,
+    assigned_to_name: true,
+    latest_followup_date: true,
+    latest_followup_status: true
+  });
+
+  const userId = searchParams.get('ID');
+
+  const columns = React.useMemo(
+    () => [
+      {
+        Header: () => {
+          const isAllSelected = tableData.length > 0 && tableData.every(row =>
+            checkedLeads.includes(row.ID)
+          );
+          return (
+            <input
+              type="checkbox"
+              checked={isAllSelected}
+              onChange={(e) => {
+                const currentPageIds = tableData.map(row => row.ID);
+                if (e.target.checked) {
+                  setCheckedLeads(prev => {
+                    const newIds = currentPageIds.filter(id => !prev.includes(id));
+                    return [...prev, ...newIds];
+                  });
+                } else {
+                  setCheckedLeads(prev =>
+                    prev.filter(id => !currentPageIds.includes(id))
+                  );
+                }
+              }}
+            />
+          );
+        },
+        id: "selection",
+        Cell: ({ row }) => (
+          <input
+            type="checkbox"
+            checked={checkedLeads.includes(row.original.ID)}
+            onChange={(e) => {
+              if (e.target.checked) {
+                setCheckedLeads(prev => [...prev, row.original.ID]);
+              } else {
+                setCheckedLeads(prev => prev.filter(id => id !== row.original.ID));
+              }
+            }}
+          />
+        ),
+        show: true
+      },
+      {
+        Header: 'ID',
+        accessor: 'ID',
+        show: columnVisibility.ID
+      },
+      {
+        Header: 'Phone',
+        accessor: (row) => {
+          const phone = row.phone;
+          if (phone && phone.length >= 3) {
+            return `${phone.slice(0, -3)}XXX`;
+          }
+          return phone;
+        },
+        show: columnVisibility.phone,
+      },
+      {
+        Header: 'Assigned At',
+        accessor: 'assigned_at',
+        Cell: ({ value }) => <span className="text-green-500 p-1 text-xs w-[100px] border rounded border-green-400 bg-green-100">{value}</span>,
+        show: columnVisibility.assigned_at
+      },
+      {
+        Header: 'Assigned By',
+        accessor: 'assigned_by_name',
+        Cell: ({ value }) => <span className="text-green-500 p-1 text-xs border rounded border-green-400 bg-green-100">{value}</span>,
+        show: columnVisibility.assigned_by_name
+      },
+      {
+        Header: 'Assigned To',
+        accessor: 'assigned_to_name',
+        Cell: ({ value }) => <span className="text-green-500 p-1 text-xs border rounded border-green-400 bg-green-100">{value}</span>,
+        show: columnVisibility.assigned_to_name
+      },
+      {
+        Header: 'Recent Followup Date',
+        accessor: 'latest_followup_date',
+        Cell: ({ value }) => value || ' - ',
+        show: columnVisibility.latest_followup_date
+      },
+      {
+        Header: 'Recent Followup Status',
+        accessor: 'latest_followup_status',
+        Cell: ({ value }) => value || ' - ',
+        show: columnVisibility.latest_followup_status
+      },
+    ].filter(column => column.show),
+    [columnVisibility, checkedLeads, tableData]
+  );
+
+  const toggleColumnVisibility = (columnName) => {
+    setColumnVisibility(prev => ({
+      ...prev,
+      [columnName]: !prev[columnName]
+    }));
+  };
+
+  const handleChange = (selectedOption, field) => {
+    setSelectedValues({
+      ...filterSelectedValues,
+      [field]: selectedOption,
+    });
+  };
+
+  console.log(checkedLeads)
+
+  const {
+    getTableProps,
+    getTableBodyProps,
+    headerGroups,
+    page,
+    prepareRow,
+    state: { pageIndex },
+  } = useTable(
+    {
+      columns,
+      data: tableData,
+      manualPagination: true,
+      pageCount: totalPages,
+      initialState: { pageIndex: 0, pageSize: rowsPerPage },
+    },
+    useSortBy,
+    usePagination
+  );
+
+  const handlePageChange = (newPage) => {
+    setCurrentPage(newPage);
+  };
+
+  const handleRowsPerPageChange = (newSize) => {
+    setRowsPerPage(newSize);
+    setCurrentPage(1);
+  };
+
+  const handleResetFilters = () => {
+    setSelectedValues({
+      language: [],
+      state: [],
+      option_type: [],
+      amount_range: [],
+      utc: [],
+      start_date: null,
+      end_date: null,
+      users: [],
+      status_type: [],
+      lead_id: null,
+      phone: null
+    });
+    setDaterange({
+      startDate: null,
+      endDate: null
+    });
+    setActiveFilter(null);
+    fetchData(null);
+  };
+
+  const handleSearchClick = () => {
+    setActiveFilter(renderedFilter);
+    fetchData(renderedFilter);
+  };
+
+  const animatedComponents = makeAnimated();
+
+  const customStyles = {
+    multiValue: (provided) => ({
+      ...provided,
+      backgroundColor: '#0052CC',
+      fontSize: '10px',
+      whiteSpace: 'nowrap',
+      display: 'flex',
+      alignItems: 'center',
+    }),
+    multiValueLabel: (provided) => ({
+      ...provided,
+      color: 'white',
+      overflow: 'hidden',
+      textOverflow: 'ellipsis',
+      fontSize: '10px',
+    }),
+    multiValueRemove: (provided) => ({
+      ...provided,
+      cursor: 'pointer',
+    }),
+    control: (provided) => ({
+      ...provided,
+      display: 'flex',
+      flexWrap: 'nowrap',
+      minHeight: '33px',
+      height: '33px',
+      width: '200px',
+    }),
+    valueContainer: (provided) => ({
+      ...provided,
+      display: 'flex',
+      flexWrap: 'nowrap',
+      overflowX: 'auto',
+      minHeight: '35px',
+      height: '35px',
+    }),
+  };
+
+  const Option = ({ children, ...props }) => {
+    return (
+      <components.Option {...props}>
+        <input
+          type="checkbox"
+          checked={props.isSelected}
+          onChange={() => null}
+        />{" "}
+        {children}
+      </components.Option>
+    );
+  };
+
+  const fetchData = useCallback(async (page, pageSize) => {
+    setLoaderActive(true);
+    try {
+      const response = await apiInstance('/allAssignedContacts.php', 'POST', {
+        ...renderedFilter,
+        page,
+        per_page: pageSize
+      });
+      setTableData(response.data?.data || []);
+      setTotalRecords(response.data?.pagination?.total_records || 0);
+      setTotalPages(response.data?.pagination?.total_pages || 0);
+    } catch (error) {
+      console.error('Error fetching data:', error);
+    } finally {
+      setLoaderActive(false);
+    }
+  }, [renderedFilter, setLoaderActive]);
+
+  const fetchDropdownData = async () => {
+    setLoaderActive(true);
+    try {
+      const response = await apiInstance('/dropdowndata.php', 'POST');
+      setDropdownData(response.data);
+      setUsersData(response.data.users);
+    } catch (error) {
+      console.error('Error fetching data:', error);
+    } finally {
+      setLoaderActive(false);
+    }
+  };
+
+  useEffect(() => {
+    fetchData(currentPage, rowsPerPage);
+  }, [fetchData, currentPage, rowsPerPage]);
+
+  useEffect(() => {
+    fetchDropdownData();
+  }, []);
+
+  useEffect(() => {
+    const newRenderedFilter = {};
+    Object.keys(filterSelectedValues).forEach(key => {
+      const values = filterSelectedValues[key];
+      if (key === 'start_date' || key === 'end_date') {
+        if (values) {
+          newRenderedFilter[key] = `${values}`;
+        }
+      } else {
+        if (Array.isArray(values) && values.length > 0) {
+          const formattedValues = values.map(item => item.value || item).join("','");
+          newRenderedFilter[key] = `('${formattedValues}')`;
+        }
+      }
+      if (key === 'phone' && values) {
+        newRenderedFilter[key] = `${values}`;
+      }
+      if (key === 'lead_id' && values) {
+        newRenderedFilter[key] = `${values}`;
+      }
+    });
+    setRenderedFilter(newRenderedFilter);
+  }, [filterSelectedValues]);
+
+  const handleAssignLeads = async () => {
+    if (checkedLeads.length > 0 && (assignTo || roundRobinUsers.length > 0)) {
+      const requestBody = {
+        leads: checkedLeads.join(','),
+        assigned_by: activeUserData?.user_id?.replace('LNUSR', ''),
+        remark: remark,
+        assignment_type: isRoundRobin ? 'round-robin' : 'manual',
+        assign_to: isRoundRobin
+          ? roundRobinUsers.map(user => user.value).join(',')
+          : assignTo,
+      };
+
+      try {
+        const response = await apiInstance('/assign_lead.php', 'PATCH', requestBody);
+        if (response.status === 200) {
+          setCheckedLeads([]);
+          setRemark(null);
+          setAssignTo(null);
+          setRoundRobinUsers([]);
+          setIsRoundRobin(false);
+          setIsModalOpen(false);
+          fetchData();
+        }
+      } catch (error) {
+        console.error('Error assigning leads:', error);
+      }
+    } else {
+      alert('Please select a user or users for assignment.');
+    }
+  };
+
+  const handleDeleteLeads = async () => {
+    if (checkedLeads.length > 0 ) {
+      const confirmDelete = window.confirm('Are you sure you want to delete the selected contacts?');
+      if (!confirmDelete) return;
+      const requestBody = {
+        leads: checkedLeads.join(',')
+      };
+
+      try {
+        const response = await apiInstance('/deleteAssignContact.php', 'POST', requestBody);
+        if (response.status === 200) {
+          setCheckedLeads([]);
+          fetchData(currentPage , rowsPerPage);
+        }
+      } catch (error) {
+        console.error('Error deleting  leads:', error);
+      }
+    } else {
+      alert('Please Contacts to delete.');
+    }
+  };
+
+  const handleRevertBack = async ({ checkedLeads }) => {
+    if (checkedLeads.length > 0) {
+      const confirmRevert = window.confirm(
+        "Are you sure you want to revert back the selected leads?"
+      );
+      if (confirmRevert) {
+        const requestBody = {
+          leads: checkedLeads.join(','),
+        };
+        const response = await apiInstance('/revertLeads.php', 'PATCH', requestBody);
+        if (response.status === 200) {
+          setCheckedLeads([]);
+          fetchData();
+        }
+      }
+    } else {
+      alert("Noleads selected to revert back!");
+    }
+  };
+
+  useEffect(() => {
+    const fetchData = async () => {
+      try {
+        if (userId) {
+          const response = await apiInstance(`/getData.php?id=${userId}`, 'GET');
+          if (response && response?.data) {
+            setSelectedRow(response?.data);
+            setSwitchState('update');
+          }
+        }
+      } catch (error) {
+        console.error("Error fetching data:", error);
+      }
+    };
+    fetchData();
+  }, [userId]);
+
+  return (
+    <div className="w-full p-1 rounded-md mt-1 select-none">
+      {loaderActive && <LoaderComponent />}
+      
+      {switchState === "assign" && filterVisible && (
+        <div className="w-full justify-between flex gap-2 rounded-md p-2 mt-1 mb-2 bg-white shadow-md">
+          <div className="flex gap-2 flex-wrap">
+            <input
+              type="text"
+              placeholder="Lead ID"
+              className="border rounded p-1 text-sm w-32"
+              value={filterSelectedValues.lead_id || ''}
+              onChange={(e) => handleChange(e.target.value, 'lead_id')}
+            />
+            <input
+              type="text"
+              placeholder="Phone"
+              className="border rounded p-1 text-sm w-32"
+              value={filterSelectedValues.phone || ''}
+              onChange={(e) => handleChange(e.target.value, 'phone')}
+            />
+            <DateRangePicker
+              value={{ startDate: filterSelectedValues?.start_date, endDate: filterSelectedValues?.end_date }}
+              setValue={(newDateRange) => {
+                setSelectedValues(prevValues => ({
+                  ...prevValues,
+                  start_date: newDateRange.startDate,
+                  end_date: newDateRange.endDate
+                }));
+              }}
+              placeholder={"Assigned At"}
+            />
+            {['users', 'status_type'].map((field) => (
+              <div key={field} className="mb-1">
+                <Select
+                  options={
+                    field === 'users' || field === 'status_type'
+                      ? (dropdownData && dropdownData[field]?.map((user) => ({
+                          label: user.name,
+                          value: user.id,
+                        })))
+                      : (dropdownData && dropdownData[field]?.map((item) => ({
+                          label: item,
+                          value: item,
+                        })))
+                  }
+                  isMulti
+                  closeMenuOnSelect={false}
+                  components={{ AnimatedMulti: animatedComponents, Option }}
+                  styles={customStyles}
+                  value={filterSelectedValues[field]}
+                  onChange={(selectedOption) => handleChange(selectedOption, field)}
+                  placeholder={field === 'status_type'
+                    ? 'Select Disposition'
+                    : field === 'users'
+                    ? 'Select Assigned To'
+                    : `Select ${field.replace('_', ' ')}`}
+                  className="text-xs"
+                />
+              </div>
+            ))}
+            <div className="flex gap-1 h-[25px] mt-1">
+              <button
+                className="bg-[#0052CC] text-white p-1 rounded-md flex gap-2 cursor-pointer text-xs"
+                onClick={handleSearchClick}
+              >
+                <Search size={16} />
+                Search
+              </button>
+              <button
+                className="bg-[#0052CC] text-white p-1 rounded-md flex gap-2 cursor-pointer text-xs"
+                onClick={handleResetFilters}
+              >
+                <SearchX size={16} />
+                Reset
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      <div>
+        <div className="w-full overflow-x-auto shadow-md sm:rounded-lg">
+        <table {...getTableProps()} className="min-w-full text-center bg-white border border-gray-100">
+  <thead>
+    {headerGroups.map((headerGroup) => (
+      <tr {...headerGroup.getHeaderGroupProps()} className='text-center'>
+        {headerGroup.headers.map((column) => (
+          <th
+            {...column.getHeaderProps(column.getSortByToggleProps())}
+            className="px-4 justify-center py-4 bg-gray-50 text-center text-sm font-semibold text-gray-600 border-b tracking-wider"
+            style={{ maxWidth: "100px", width: "100px", overflow: "hidden", textOverflow: "ellipsis" }}
+          >
+            <div className="flex items-center gap-2">
+              {column.render("Header")}
+              {column.isSorted && (
+                <span className="text-gray-400">
+                  {column.isSortedDesc ? "↓" : "↑"}
+                </span>
+              )}
+            </div>
+          </th>
+        ))}
+      </tr>
+    ))}
+  </thead>
+  <tbody {...getTableBodyProps()}>
+    {page.map((row) => {
+      prepareRow(row);
+      return (
+        <tr
+          {...row.getRowProps()}
+          className="border-b border-gray-50 text-center transition-colors hover:bg-gray-50 cursor-pointer"
+          onDoubleClick={() => {
+            window.open(`/Contacts?ID=${row.original.ID}`, '_blank');
+          }}
+        >
+          {row.cells.map((cell) => (
+            <td
+              {...cell.getCellProps()}
+              className="px-6 py-4 text-sm text-gray-600"
+              style={{ maxWidth: "100px", width: "100px", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}
+            >
+              {cell.render("Cell")}
+            </td>
+          ))}
+        </tr>
+      );
+    })}
+  </tbody>
+</table>
+
+          <div className="flex items-center justify-between p-2 bg-white border-t">
+            <div className="flex items-center space-x-2">
+              <button
+                onClick={() => handlePageChange(1)}
+                disabled={currentPage === 1}
+                className="px-3 py-1 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-md disabled:opacity-50 disabled:cursor-not-allowed hover:bg-gray-50"
+              >
+                {'<<'}
+              </button>
+              <button
+                onClick={() => handlePageChange(currentPage - 1)}
+                disabled={currentPage === 1}
+                className="px-3 py-1 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-md disabled:opacity-50 disabled:cursor-not-allowed hover:bg-gray-50"
+              >
+                {'<'}
+              </button>
+              <button
+                onClick={() => handlePageChange(currentPage + 1)}
+                disabled={currentPage === totalPages}
+                className="px-3 py-1 text-sm font-medium text-gray-700 bg-white border  presto:cursor-not-allowed hover:bg-gray-50"
+              >
+                {'>'}
+              </button>
+              <button
+                onClick={() => handlePageChange(totalPages)}
+                disabled={currentPage === totalPages}
+                className="px-3 py-1 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-md disabled:opacity-50 disabled:cursor-not-allowed hover:bg-gray-50"
+              >
+                {'>>'}
+              </button>
+              <span className="text-sm text-gray-700">
+                Page <span className="font-medium">{currentPage}</span> of{' '}
+                <span className="font-medium">{totalPages}</span>
+              </span>
+              <span className="text-sm text-gray-700 ml-4">
+                Total Records: <span className="font-medium">{totalRecords}</span>
+              </span>
+            </div>
+            <div className="flex items-center space-x-2">
+              <div className="relative inline-block text-left">
+                <div className='flex justify-between gap-2'>
+                  <button
+                    type="button"
+                    onClick={() => setIsColumnDropdownOpen(!isColumnDropdownOpen)}
+                    className="inline-flex justify-center w-full px-3 py-1 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-md hover:bg-gray-50 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500"
+                  >
+                    <Columns3 size={16} className="mr-2" />
+                    Columns
+                  </button>
+                  {checkedLeads && checkedLeads?.length > 0 && (
+                    <>
+                      <button
+                        className="inline-flex justify-center gap-2 w-full px-3 py-1 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-md hover:bg-gray-50 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500"
+                        onClick={() => setIsModalOpen(true)}
+                      >
+                        Assign
+                        <UserPen size={18} />
+                      </button>
+                    </>
+                  )}
+                  {checkedLeads && checkedLeads?.length > 0 && (
+                    <>
+                      <button
+                        className="inline-flex justify-center gap-2 w-full px-3 py-1 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-md hover:bg-gray-50 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500"
+                        onClick={() => handleDeleteLeads()}
+                      >
+                        Delete 
+                        <Trash size={18} />
+                      </button>
+                    </>
+                  )}
+                  {checkedLeads && checkedLeads?.length > 0 && (
+                    <>
+                      <button
+                        className="inline-flex justify-center gap-2 w-full px-3 py-1 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-md hover:bg-gray-50 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500"
+                        onClick={() => handleRevertBack({ checkedLeads })}
+                      >
+                        Revert
+                        <Undo2 size={18} />
+                      </button>
+                    </>
+                  )}
+                </div>
+                {isColumnDropdownOpen && (
+                  <div className="absolute right-0 bottom-full mb-2 w-56 origin-bottom-right bg-white divide-y divide-gray-100 rounded-md shadow-lg ring-1 ring-black ring-opacity-5 focus:outline-none">
+                    <div className="py-1">
+                      {Object.keys(columnVisibility).map((columnName) => (
+                        <div
+                          key={columnName}
+                          className="flex items-center px-4 py-2 text-sm text-gray-700 hover:bg-gray-100 cursor-pointer"
+                          onClick={() => toggleColumnVisibility(columnName)}
+                        >
+                          <input
+                            type="checkbox"
+                            checked={columnVisibility[columnName]}
+                            onChange={() => toggleColumnVisibility(columnName)}
+                            className="mr-2 h-4 w-4 text-blue-600 border-gray-300 rounded focus:ring-blue-500"
+                          />
+                          {columnName.replace(/_/g, ' ').replace(/\b\w/g, l => l.toUpperCase())}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+              <select
+                value={rowsPerPage}
+                onChange={(e) => handleRowsPerPageChange(Number(e.target.value))}
+                className="block w-32 px-3 py-1 text-sm bg-white border border-gray-300 rounded-md focus:outline-none focus:ring-blue-500 focus:border-blue-500"
+              >
+                {[10, 20, 30, 40, 50].map(size => (
+                  <option key={size} value={size}>
+                    Show {size}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {isModalOpen && (
+        <div className="fixed inset-0 flex w-full z-50 items-center justify-center bg-black bg-opacity-50">
+          <div className="bg-white p-2 rounded-md shadow-md w-[900px]">
+            <div className="bg-white flex justify-end">
+              <CircleX size={23} onClick={() => setIsModalOpen(false)} className="cursor-pointer" />
+            </div>
+            <div className="w-full flex gap-2 p-2 select-none">
+              <div className="border border-gray-300 w-full rounded-md p-3">
+                <p className="text-center font-semibold">Selected Leads</p>
+                <hr />
+                <div className="flex flex-wrap gap-2 mt-2 p-3 justify-center">
+  {checkedLeads.slice(0, 5).map((lead, index) => (
+    <span key={index} className="bg-gray-200 rounded-md p-1 text-sm overflow-hidden whitespace-nowrap text-ellipsis max-w-[150px]">
+      ID: {lead}
+    </span>
+  ))}
+  {checkedLeads.length > 5 && (
+    <span className="bg-gray-200 rounded-md p-1 text-sm">
+      ... Total: {checkedLeads.length}
+    </span>
+  )}
+</div>
+              </div>
+              <div className="border border-gray-300 w-full rounded-md p-1">
+                <p className="text-center font-semibold">Assign To</p>
+                <hr />
+                <div className="flex gap-2 mb-2 mt-5">
+                  <label className="flex items-center">
+                    <input
+                      type="radio"
+                      checked={!isRoundRobin}
+                      onChange={() => setIsRoundRobin(false)}
+                      className="mr-1"
+                    />
+                    Manual
+                  </label>
+                  <label className="flex items-center">
+                    <input
+                      type="radio"
+                      checked={isRoundRobin}
+                      onChange={() => setIsRoundRobin(true)}
+                      className="mr-1"
+                    />
+                    Round-Robin
+                  </label>
+                </div>
+                {!isRoundRobin ? (
+                  <select
+                    className="w-full p-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
+                    value={assignTo || ''}
+                    onChange={(e) => setAssignTo(e.target.value)}
+                  >
+                    <option value="">Select User</option>
+                    {usersData?.map((user) => (
+                      <option key={user.id} value={user.id}>
+                        {user.name}
+                      </option>
+                    ))}
+                  </select>
+                ) : (
+                  <Select
+                    isMulti
+                    options={usersData?.map(user => ({ value: user.id, label: user.name }))}
+                    value={roundRobinUsers}
+                    onChange={(selected) => setRoundRobinUsers(selected)}
+                    placeholder="Select Users "
+                    components={{ AnimatedMulti: animatedComponents, Option }}
+                    styles={customStyles}
+                    closeMenuOnSelect={false}
+                    className="text-xs"
+                  />
+                )}
+              </div>
+            </div>
+            <div className="w-full flex gap-2 p-2 select-none">
+              <div className="border border-gray-300 w-full rounded-md p-1">
+                <p className="text-center font-semibold">Add Remark <span>(optional)</span></p>
+                <hr />
+                <textarea
+                  className="w-full p-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
+                  onChange={(e) => setRemark(e.target.value)}
+                ></textarea>
+              </div>
+            </div>
+            <div className="flex justify-center mt-3">
+              <button
+                className="bg-[#0052CC] text-white p-2 rounded-md flex gap-2 cursor-pointer text-xs"
+                onClick={handleAssignLeads}
+              >
+                Assign Leads
+              </button>
+              
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};
+
+export default AssignedContacts;
