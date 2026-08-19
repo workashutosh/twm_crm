@@ -13,6 +13,118 @@ const getCurrentTimeInKolkata = () => {
   return new Date(kolkataTime);
 };
 
+const toKolkataDateStr = (value) => {
+  if (!value) return '';
+  const normalized = value instanceof Date ? value : new Date(String(value).replace(' ', 'T'));
+  if (Number.isNaN(normalized.getTime())) {
+    return String(value).split('T')[0].split(' ')[0];
+  }
+  return normalized.toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
+};
+
+const getTypeLabel = (item) =>
+  String(
+    item?.followup_type ||
+    item?.status_name ||
+    item?.latest_followup_status ||
+    item?.next_day_status ||
+    item?.status ||
+    ''
+  ).toLowerCase();
+
+const isFTLead = (item, statusTypes = []) => {
+  const type = getTypeLabel(item);
+  if (type.includes('free') || type.includes('trail') || type.includes('trial')) {
+    return true;
+  }
+
+  const statusId = String(
+    item?.status_id ||
+    item?.status ||
+    item?.followup_status_id ||
+    ''
+  );
+
+  return (statusTypes || []).some((status) => {
+    const name = String(status?.name || '').toLowerCase();
+    const isFreeStatus = name.includes('free') || name.includes('trail') || name.includes('trial');
+    if (!isFreeStatus) return false;
+    return String(status.id) === statusId || name === type;
+  });
+};
+
+const isCallbackLead = (item, statusTypes = []) => {
+  if (isFTLead(item, statusTypes)) return false;
+  const type = getTypeLabel(item);
+  return type.includes('callback') || type.includes('call back');
+};
+
+const isFollowupLead = (item, statusTypes = []) => {
+  if (isFTLead(item, statusTypes)) return false;
+  const type = getTypeLabel(item);
+  return type.includes('follow') && !type.includes('callback');
+};
+
+const getScheduledDateStr = (item) =>
+  toKolkataDateStr(item?.next_followup_date || item?.next_day_date);
+
+const getTagDateStr = (item) =>
+  toKolkataDateStr(item?.tag_date || item?.latest_followup_date || item?.assigned_at);
+
+const isDueToday = (item) => {
+  const todayStr = toKolkataDateStr(new Date());
+  const scheduled = getScheduledDateStr(item);
+  const tagged = getTagDateStr(item);
+  return scheduled === todayStr || tagged === todayStr;
+};
+
+const getYesterdayKolkataStr = () =>
+  toKolkataDateStr(new Date(Date.now() - 24 * 60 * 60 * 1000));
+
+const TAB_TYPE_MAP = {
+  'Today': 'tagged',
+  'Tomorrow FT': 'tagged',
+  'All FT': 'tagged',
+  'Callbacks': 'callbacks',
+  'Followups': 'followups',
+};
+
+const filterLeadsForTab = (list = [], tab, statusTypes = []) => {
+  const todayStr = toKolkataDateStr(new Date());
+  const yesterdayStr = getYesterdayKolkataStr();
+
+  return (list || []).filter((item) => {
+    const tagDate = getTagDateStr(item);
+
+    if (tab === 'Today') {
+      return isFTLead(item, statusTypes) && tagDate === yesterdayStr;
+    }
+    if (tab === 'Tomorrow FT') {
+      return isFTLead(item, statusTypes) && tagDate === todayStr;
+    }
+    if (tab === 'All FT') {
+      return isFTLead(item, statusTypes);
+    }
+    if (tab === 'Callbacks') {
+      return isCallbackLead(item, statusTypes);
+    }
+    if (tab === 'Followups') {
+      return isFollowupLead(item, statusTypes);
+    }
+    return true;
+  });
+};
+
+const uniqueLeads = (rows = []) => {
+  const seen = new Set();
+  return rows.filter((item) => {
+    const key = `${item.lead_id || item.ID || ''}-${item.tag_date || item.latest_followup_date || ''}`;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+};
+
 const AgentFollowups = () => {
   const [activeTab, setActiveTab] = useState('Today');
   const { activeUserData } = useContext(AppContext);
@@ -23,10 +135,12 @@ const AgentFollowups = () => {
   const [queriedDate, setQueriedDate] = useState(null);
   const [tabCounts, setTabCounts] = useState({
     'Today': 0,
+    'Tomorrow FT': 0,
     'All FT': 0,
     'Callbacks': 0,
     'Followups': 0
   });
+  const [listFilter, setListFilter] = useState('all');
   const [isSidebarOpen, setIsSidebarOpen] = useState(false);
   const [selectedLead, setSelectedLead] = useState(null);
   const [leadHistory, setLeadHistory] = useState([]);
@@ -38,46 +152,40 @@ const AgentFollowups = () => {
   const itemsPerPage = 15;
   const { setShowDialer, setNumberToCall, makeCall: dialerMakeCall } = useDialer();
 
-  const fetchData = async (type = 'tagged') => {
+  const fetchLeadRows = async (user_id, type) => {
+    try {
+      const response = await apiInstance(`/agentFollowups.php?user_id=${user_id}&type=${type}`, 'GET');
+      return response?.data?.data || [];
+    } catch (error) {
+      console.error('Error fetching data for type:', type, error);
+      return [];
+    }
+  };
+
+  const fetchData = async (type = 'tagged', tab = activeTab) => {
     const user_id = activeUserData?.user_id?.replace('LNUSR', '');
     setIsLoading(true);
     try {
-      const response = await apiInstance(`/agentFollowups.php?user_id=${user_id}&type=${type}`, 'GET');
-      const newData = response?.data?.data || [];
-      setData(newData);
-
-      // Update tab counts
-      if (type === 'tagged') {
-        const today = new Date();
-        const todayStr = today.toISOString().split('T')[0];
-        const todayCount = newData.filter(item => item.tag_date?.split('T')[0] === todayStr).length;
-        setTabCounts(prev => ({
-          ...prev,
-          'Today': todayCount,
-          'All FT': newData.length
-        }));
-      } else if (type === 'callbacks') {
-        setTabCounts(prev => ({
-          ...prev,
-          'Callbacks': newData.length
-        }));
-      } else if (type === 'followups') {
-        setTabCounts(prev => ({
-          ...prev,
-          'Followups': newData.length
-        }));
-      }
-
-      if (type === 'today') {
-        const today = new Date();
-        setQueriedDate(today.toISOString().split('T')[0]);
-      } else if (type === 'tomorrow') {
-        const tomorrow = new Date();
-        tomorrow.setDate(tomorrow.getDate() + 1);
-        setQueriedDate(tomorrow.toISOString().split('T')[0]);
+      let rows = [];
+      if (tab === 'Today' || tab === 'Tomorrow FT' || tab === 'All FT') {
+        const [taggedRows, allRows, followupRows] = await Promise.all([
+          fetchLeadRows(user_id, 'tagged'),
+          fetchLeadRows(user_id, 'all'),
+          fetchLeadRows(user_id, 'followups'),
+        ]);
+        rows = uniqueLeads([...taggedRows, ...allRows, ...followupRows]);
       } else {
-        setQueriedDate(null);
+        rows = await fetchLeadRows(user_id, type);
       }
+
+      const statusTypes = dropdownData?.status_type || [];
+      const filtered = filterLeadsForTab(rows, tab, statusTypes);
+      setData(filtered);
+      setTabCounts(prev => ({
+        ...prev,
+        [tab]: filtered.length
+      }));
+      setQueriedDate(null);
     } catch (error) {
       console.error('Error fetching data for type:', type, error);
       setData([]);
@@ -87,37 +195,54 @@ const AgentFollowups = () => {
     }
   };
 
+  const fetchTabCounts = async () => {
+    const user_id = activeUserData?.user_id?.replace('LNUSR', '');
+    if (!user_id) return;
+
+    try {
+      const [taggedRows, allRows, followupRows, callbackRows] = await Promise.all([
+        fetchLeadRows(user_id, 'tagged'),
+        fetchLeadRows(user_id, 'all'),
+        fetchLeadRows(user_id, 'followups'),
+        fetchLeadRows(user_id, 'callbacks'),
+      ]);
+      const statusTypes = dropdownData?.status_type || [];
+      const ftPool = uniqueLeads([...taggedRows, ...allRows, ...followupRows]);
+      setTabCounts({
+        'Today': filterLeadsForTab(ftPool, 'Today', statusTypes).length,
+        'Tomorrow FT': filterLeadsForTab(ftPool, 'Tomorrow FT', statusTypes).length,
+        'All FT': filterLeadsForTab(ftPool, 'All FT', statusTypes).length,
+        'Callbacks': filterLeadsForTab(callbackRows, 'Callbacks', statusTypes).length,
+        'Followups': filterLeadsForTab(followupRows, 'Followups', statusTypes).length,
+      });
+    } catch (error) {
+      console.error('Error fetching tab counts:', error);
+    }
+  };
+
   const handleTabClick = (tab) => {
     setActiveTab(tab);
     setCurrentPage(1);
     setSelectedDate(null);
-
-    // Map tab names to API types
-    const typeMap = {
-      'Today': 'tagged',
-      'All FT': 'tagged',
-      'Callbacks': 'callbacks',
-      'Followups': 'followups'
-    };
-    
-    fetchData(typeMap[tab]);
+    setListFilter('all');
+    fetchData(TAB_TYPE_MAP[tab], tab);
   };
 
   useEffect(() => {
     if (activeUserData?.user_id) {
-      fetchData('tagged');
+      fetchData('tagged', 'Today');
+      fetchTabCounts();
     }
   }, [activeUserData]);
 
   // Filter data based on active tab
   const filteredData = React.useMemo(() => {
-    if (activeTab === 'Today') {
-      const today = new Date();
-      const todayStr = today.toISOString().split('T')[0];
-      return data.filter(item => item.tag_date?.split('T')[0] === todayStr);
+    const rows = filterLeadsForTab(data, activeTab, dropdownData?.status_type || []);
+    if ((activeTab === 'Callbacks' || activeTab === 'Followups') && listFilter === 'today') {
+      return rows.filter(isDueToday);
     }
-    return data;
-  }, [data, activeTab]);
+    return rows;
+  }, [data, activeTab, dropdownData, listFilter]);
 
   // Update pagination to use filtered data
   const totalPages = Math.ceil(filteredData.length / itemsPerPage);
@@ -164,10 +289,22 @@ const AgentFollowups = () => {
   };
 
   const handleRowClick = (followup) => {
-    setSelectedLead(followup);
+    const isAllTab = activeTab === 'All FT';
+    const normalizedFollowup = isAllTab
+      ? {
+          ...followup,
+          lead_id: followup.lead_id || followup.ID,
+          remark: followup.remark || followup.latest_followup_remark,
+          followup_type: followup.followup_type || followup.latest_followup_status,
+          tag_date: followup.tag_date || followup.latest_followup_date,
+          next_followup_date: followup.next_followup_date || followup.next_day_date || null,
+        }
+      : followup;
+
+    setSelectedLead(normalizedFollowup);
     setIsSidebarOpen(true);
     const agent_id = activeUserData?.user_id?.replace('LNUSR', '');
-    fetchLeadHistory(followup.lead_id, agent_id);
+    fetchLeadHistory(normalizedFollowup.lead_id, agent_id);
   };
 
   const closeSidebar = () => {
@@ -222,23 +359,24 @@ const AgentFollowups = () => {
     }
 
     const user_id = activeUserData?.user_id?.replace('LNUSR', '');
-    const nextFollowupDateToSend = (updateStatusType === 16 || updateStatusType === 24) 
+    const statusId = Number(updateStatusType);
+    const nextFollowupDateToSend = (statusId === 16 || statusId === 24) 
         ? formattedDateString 
         : null;
 
     const requestBody = {
-      status: updateStatusType,
+      status: statusId,
       next_followup_date: nextFollowupDateToSend,
       remark: updateRemark,
       user_id,
-      lead_id: selectedLead?.lead_id,
+      lead_id: selectedLead?.lead_id || selectedLead?.ID,
     };
 
     try {
       const response = await apiInstance('/followupRemark.php', 'POST', requestBody);
       if (response.status === 200) {
         // Remove the updated lead from the data array
-        const updatedData = data.filter(lead => lead.lead_id !== selectedLead.lead_id);
+        const updatedData = data.filter(lead => (lead.lead_id || lead.ID) !== (selectedLead.lead_id || selectedLead.ID));
         setData(updatedData);
         
         // Reset form fields
@@ -251,10 +389,8 @@ const AgentFollowups = () => {
         setSelectedLead(null);
         setLeadHistory([]);
         
-        // Refresh data if needed
-        if (updatedData.length === 0) {
-          fetchData(activeTab.toLowerCase());
-        }
+        fetchData(TAB_TYPE_MAP[activeTab], activeTab);
+        fetchTabCounts();
         
         alert('Lead Updated Successfully');
       }
@@ -287,7 +423,7 @@ const AgentFollowups = () => {
 
       <div className="border-b">
         <div className="flex items-center">
-          {['Today', 'All FT', 'Callbacks', 'Followups'].map((tab) => (
+          {['Today', 'Tomorrow FT', 'All FT', 'Callbacks', 'Followups'].map((tab) => (
             <button
               key={tab}
               className={`py-2 px-4 font-medium flex items-center gap-2 ${activeTab === tab ? 'border-b-2 border-[#0052CC] text-[#0052CC]' : 'text-gray-600'}`}
@@ -313,18 +449,60 @@ const AgentFollowups = () => {
               </p>
             </div>
           )}
-          {activeTab === 'Callbacks' && (
+          {activeTab === 'Tomorrow FT' && (
             <div className="p-4 bg-blue-50 border-b">
               <p className="text-sm text-blue-600">
-                Showing callbacks ({data.length} entries)
+                Showing tomorrow / upcoming FT's ({filteredData.length} entries)
               </p>
             </div>
           )}
-          {activeTab === 'Followups' && (
+          {activeTab === 'All FT' && (
             <div className="p-4 bg-blue-50 border-b">
               <p className="text-sm text-blue-600">
-                Showing followups ({data.length} entries)
+                Showing all FT's ({filteredData.length} entries)
               </p>
+            </div>
+          )}
+          {activeTab === 'Callbacks' && (
+            <div className="p-4 bg-blue-50 border-b flex items-center justify-between gap-3">
+              <p className="text-sm text-blue-600">
+                Showing {listFilter === 'today' ? "today's" : 'all'} callbacks ({filteredData.length} entries)
+              </p>
+              <div className="flex items-center gap-1">
+                <button
+                  onClick={() => { setListFilter('all'); setCurrentPage(1); }}
+                  className={`px-3 py-1 text-xs rounded border ${listFilter === 'all' ? 'bg-[#0052CC] text-white border-[#0052CC]' : 'bg-white text-gray-700 border-gray-300'}`}
+                >
+                  All
+                </button>
+                <button
+                  onClick={() => { setListFilter('today'); setCurrentPage(1); }}
+                  className={`px-3 py-1 text-xs rounded border ${listFilter === 'today' ? 'bg-[#0052CC] text-white border-[#0052CC]' : 'bg-white text-gray-700 border-gray-300'}`}
+                >
+                  Today's
+                </button>
+              </div>
+            </div>
+          )}
+          {activeTab === 'Followups' && (
+            <div className="p-4 bg-blue-50 border-b flex items-center justify-between gap-3">
+              <p className="text-sm text-blue-600">
+                Showing {listFilter === 'today' ? "today's" : 'all'} followups ({filteredData.length} entries)
+              </p>
+              <div className="flex items-center gap-1">
+                <button
+                  onClick={() => { setListFilter('all'); setCurrentPage(1); }}
+                  className={`px-3 py-1 text-xs rounded border ${listFilter === 'all' ? 'bg-[#0052CC] text-white border-[#0052CC]' : 'bg-white text-gray-700 border-gray-300'}`}
+                >
+                  All
+                </button>
+                <button
+                  onClick={() => { setListFilter('today'); setCurrentPage(1); }}
+                  className={`px-3 py-1 text-xs rounded border ${listFilter === 'today' ? 'bg-[#0052CC] text-white border-[#0052CC]' : 'bg-white text-gray-700 border-gray-300'}`}
+                >
+                  Today's
+                </button>
+              </div>
             </div>
           )}
         </div>
@@ -336,7 +514,7 @@ const AgentFollowups = () => {
               <th className="px-4 py-3 text-left text-sm font-medium text-gray-500 border-b border-r w-[150px]">Phone</th>
               <th className="px-4 py-3 text-left text-sm font-medium text-gray-500 border-b border-r w-[150px]">Remark</th>
               <th className="px-4 py-3 text-left text-sm font-medium text-gray-500 border-b border-r w-[150px]">Tag Date</th>
-              {(activeTab === 'Followups' || activeTab === 'Callbacks') && (
+              {(activeTab !== 'All FT') && (
                 <th className="px-4 py-3 text-left text-sm font-medium text-gray-500 border-b border-r w-[150px]">Next Followup</th>
               )}
               <th className="px-4 py-3 text-center text-sm font-medium text-gray-500 border-b w-[80px]">View</th>
@@ -345,7 +523,7 @@ const AgentFollowups = () => {
           <tbody>
             {isLoading ? (
               <tr>
-                <td colSpan={activeTab === 'Followups' || activeTab === 'Callbacks' ? 7 : 6} className="text-center py-8">
+                <td colSpan={activeTab === 'All FT' ? 6 : 7} className="text-center py-8">
                   <div className="flex justify-center items-center">
                     <PulseLoader color="#0052CC" size={10} margin={4} />
                   </div>
@@ -353,38 +531,47 @@ const AgentFollowups = () => {
               </tr>
             ) : currentItems.length === 0 ? (
               <tr>
-                <td colSpan={activeTab === 'Followups' || activeTab === 'Callbacks' ? 7 : 6} className="text-center py-4 text-gray-500">
+                <td colSpan={activeTab === 'All FT' ? 6 : 7} className="text-center py-4 text-gray-500">
                   No data available to display
                 </td>
               </tr>
             ) : (
-              currentItems.map((followup, index) => (
+              currentItems.map((followup, index) => {
+                const leadId = followup.lead_id || followup.ID;
+                const remark = followup.remark || followup.latest_followup_remark;
+                const tagDate = followup.tag_date || followup.latest_followup_date;
+                const nextFollowupDate = followup.next_followup_date || followup.next_day_date;
+                return (
                 <tr 
-                  key={followup.lead_id} 
+                  key={`${leadId}-${index}`} 
                   onClick={() => handleRowClick(followup)}
                   className="hover:bg-gray-50 cursor-pointer"
                 >
-                  <td className="px-4 py-3 text-sm text-gray-900 border-b border-r w-[100px] truncate">{followup.lead_id}</td>
+                  <td className="px-4 py-3 text-sm text-gray-900 border-b border-r w-[100px] truncate">{leadId}</td>
                   <td className="px-4 py-3 text-sm text-gray-900 border-b border-r max-w-[200px] w-[200px] truncate">{followup.name}</td>
                   <td className="px-4 py-3 text-sm text-gray-900 border-b border-r w-[150px] truncate">{followup.phone}</td>
-                  <td className="px-4 py-3 text-sm text-gray-900 border-b border-r w-[150px] whitespace-normal break-words min-h-[48px]">{followup.remark}</td>
+                  <td className="px-4 py-3 text-sm text-gray-900 border-b border-r w-[150px] whitespace-normal break-words min-h-[48px]">{remark}</td>
                   <td className="px-4 py-3 text-sm text-gray-900 border-b border-r w-[150px] truncate">
-                    {(() => {
-                      const date = new Date(followup.tag_date);
-                      return date.toLocaleDateString('en-US', {
-                        day: 'numeric',
-                        month: 'long',
-                        year: 'numeric',
-                        hour: 'numeric',
-                        minute: '2-digit',
-                        hour12: true
-                      });
-                    })()}
+                    {tagDate ? (
+                      (() => {
+                        const date = new Date(tagDate);
+                        return date.toLocaleDateString('en-US', {
+                          day: 'numeric',
+                          month: 'long',
+                          year: 'numeric',
+                          hour: 'numeric',
+                          minute: '2-digit',
+                          hour12: true
+                        });
+                      })()
+                    ) : (
+                      <span className="text-gray-400">Not set</span>
+                    )}
                   </td>
-                  {(activeTab === 'Followups' || activeTab === 'Callbacks') && (
+                  {activeTab !== 'All FT' && (
                     <td className="px-4 py-3 text-sm text-gray-900 border-b border-r w-[150px] truncate">
-                      {followup.next_followup_date ? (
-                        new Date(followup.next_followup_date).toLocaleDateString('en-US', {
+                      {nextFollowupDate ? (
+                        new Date(nextFollowupDate).toLocaleDateString('en-US', {
                           day: 'numeric',
                           month: 'long',
                           year: 'numeric',
@@ -412,15 +599,16 @@ const AgentFollowups = () => {
                     </button>
                   </td>
                 </tr>
-              ))
+                );
+              })
             )}
           </tbody>
         </table>
 
-        {data.length > itemsPerPage && (
+        {filteredData.length > itemsPerPage && (
           <div className="flex justify-between items-center py-4 px-4">
             <div className="text-sm text-gray-700">
-              Showing {indexOfFirstItem + 1} to {Math.min(indexOfLastItem, data.length)} of {data.length} entries
+              Showing {indexOfFirstItem + 1} to {Math.min(indexOfLastItem, filteredData.length)} of {filteredData.length} entries
             </div>
             <div className="flex items-center gap-2">
               <button
