@@ -3,13 +3,13 @@ import apiInstance from "@api/apiInstance";
 import { AppContext } from "@context/AppContext";
 import Select, { components } from 'react-select';
 import makeAnimated from 'react-select/animated';
-
+import {CircleX } from "lucide-react";
 
 
 const UpdateModal = ({ onClose, selectedRow, dropdownData }) => {
     const [formData, setFormData] = useState({ ...selectedRow });
     const { activeUserData } = useContext(AppContext);
-
+    const [leadHistory , setLeadhistory] = useState(null);
     const [loaderActive, setLoaderActive] = useState(false);
     
     // Initialize dropdown states with proper format
@@ -154,10 +154,17 @@ const UpdateModal = ({ onClose, selectedRow, dropdownData }) => {
         <div className="mt-3 bg-white w-full rounded shadow-lg h-screen z-50 overflow-y-auto">
             <div className="modal-content py-3 text-left px-5 ">
                 <div className="flex">
-                    <h2 className="text-xl font-bold mb-3">Update Information</h2>
+                    <h2 className="text-xl font-bold mb-3 border-r-2 border-gray-400 pr-2">Update Information</h2>
+                    <p className="pt-1 pl-2 underline underline-offset-1 underline-blue-400 text-sm cursor-pointer"
+                    onClick={() => setLeadhistory(true)}
+                    >
+                        Lead History
+                    </p>
                 </div>
 
-                <form onSubmit={handleSubmit} className="p-4">
+                {leadHistory === null && (
+                    <>
+                    <form onSubmit={handleSubmit} className="p-4">
                     <div className="grid grid-cols-3 gap-4">
                         {/* Name Input */}
                         <div className="flex flex-col">
@@ -319,46 +326,56 @@ const UpdateModal = ({ onClose, selectedRow, dropdownData }) => {
                         </button>
                     </div>
                 </form>
+                    </>
 
-                {/* Lead History Section */}
-                <div className='px-4'>
-                    <div className='text-sm border-b pb-2 mb-4'>
-                        <p className="font-medium">Lead History for: {selectedRow?.name}</p>
+                )}
+
+                {leadHistory !== null && (
+                    <div className=''>
+                    <div className=' flex justify-between text-sm border-b pb-2'>
+                        <p> Lead History for : {selectedRow?.name}</p>
+                        <CircleX  size={17} className='cursor-pointer' onClick={() => setLeadhistory(null)} />
                     </div>
+                    <div>
                     <div className="overflow-x-auto">
-                        <table className="min-w-full table-auto border-collapse border border-gray-300">
+                          <table className="min-w-full table-auto border-collapse border border-gray-300">
                             <thead className="bg-gray-100 text-sm font-medium text-gray-700">
-                                <tr>
-                                    <th className="border border-gray-300 px-4 py-2 text-left">Date</th>
-                                    <th className="border border-gray-300 px-4 py-2 text-left">Remark</th>
-                                    <th className="border border-gray-300 px-4 py-2 text-left">Status</th>
-                                    <th className="border border-gray-300 px-4 py-2 text-left">Added By</th>
-                                </tr>
+                              <tr>
+                                <th className="border border-gray-300 px-4 py-2 text-left">Date</th>
+                                <th className="border border-gray-300 px-4 py-2 text-left">Remark</th>
+                                <th className="border border-gray-300 px-4 py-2 text-left">Status</th>
+                                <th className="border border-gray-300 px-4 py-2 text-left">Added By</th>
+                              </tr>
                             </thead>
                             <tbody className="text-sm text-gray-600">
-                                {leadhistorydata.length > 0 ? (
-                                    leadhistorydata.map((entry, index) => (
-                                        <tr key={index} className="hover:bg-gray-50">
-                                            <td className="border border-gray-300 px-4 py-2">{entry.date}</td>
-                                            <td className="border border-gray-300 px-4 py-2">{entry.remark}</td>
-                                            <td className="border border-gray-300 px-4 py-2">{entry.status_name}</td>
-                                            <td className="border border-gray-300 px-4 py-2">{entry.added_by}</td>
-                                        </tr>
-                                    ))
-                                ) : (
-                                    <tr>
-                                        <td
-                                            colSpan="4"
-                                            className="border border-gray-300 px-4 py-2 text-center text-gray-500"
-                                        >
-                                            No records found
-                                        </td>
-                                    </tr>
-                                )}
+                              {leadhistorydata.length > 0 ? (
+                                leadhistorydata.map((entry, index) => (
+                                  <tr key={index} className="hover:bg-gray-50">
+                                    <td className="border border-gray-300 px-4 py-2">{entry.date}</td>
+                                    <td className="border border-gray-300 px-4 py-2">{entry.remark}</td>
+                                    <td className="border border-gray-300 px-4 py-2">{entry.status_name}</td>
+                                    <td className="border border-gray-300 px-4 py-2">{entry.added_by}</td>
+                                  </tr>
+                                ))
+                              ) : (
+                                <tr>
+                                  <td
+                                    colSpan="4"
+                                    className="border border-gray-300 px-4 py-2 text-center text-gray-500"
+                                  >
+                                    No records found
+                                  </td>
+                                </tr>
+                              )}
                             </tbody>
-                        </table>
+                          </table>
+                        </div>
+
                     </div>
-                </div>
+
+                    </div>
+                    
+                )}
                 
             </div>
         </div>

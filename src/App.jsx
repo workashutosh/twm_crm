@@ -37,7 +37,7 @@ import AdminFollowups from "@components/Followups/AdminFollowups";
 import AdminDailerHome from "@components/Dailer/AdminDailerHome";
 import NinjaComponent from "@components/Ninja/NinjaComponent";
 import AgentFollowups from "@components/Followups/AgentFollowups";
-import TransactionConversionReport from "../src/components/Reports/CampaignConvertion.jsx";
+// import TransactionConversionReport from "../src/components/Reports/CampaignConvertion.jsx";
 import CampaignFlow from "@components/Reports/CampaignFlow";
 import LeadList from "@components/Campaign/LeadList";
 import ViewLeadList from "@components/Campaign/ViewLeadList";
@@ -256,12 +256,12 @@ const routes = [
       protected: true,
       key: "agentFollowups-page",
     },
-    {
-      path: "/campaignConversion",
-      element: TransactionConversionReport,
-      protected: true,
-      key: "campaignConversion-page",
-    },
+    // {
+    //   path: "/campaignConversion",
+    //   element: TransactionConversionReport,
+    //   protected: true,
+    //   key: "campaignConversion-page",
+    // },
     {
       path: "/campaignFlow",
       element: CampaignFlow,

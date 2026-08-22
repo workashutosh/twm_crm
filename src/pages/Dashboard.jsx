@@ -6,6 +6,14 @@ import LoaderComponent from "@components/common/LoaderComponent.jsx";
 import { useTable, usePagination, useSortBy } from "react-table";
 import TransactionReport from "@components/Reports/TransactionReport";
 import {
+  FunnelChart,
+  Funnel,
+  LabelList,
+  Tooltip,
+  ResponsiveContainer,
+  Cell,
+} from "recharts";
+import {
   FiGrid,
   FiBarChart2,
   FiUsers,
@@ -14,6 +22,9 @@ import {
   FiDollarSign,
   FiCalendar,
   FiClock,
+  FiBell,
+  FiUserX,
+  FiFilter,
   FiChevronLeft,
   FiChevronRight,
   FiChevronsLeft,
@@ -21,6 +32,8 @@ import {
   FiArrowUp,
   FiArrowDown
 } from 'react-icons/fi';
+
+const FUNNEL_COLORS = ['#2563eb', '#7c3aed', '#059669'];
 
 // Refined InfoCard Component
 const InfoCard = ({ title, value, icon }) => (
@@ -84,14 +97,16 @@ const Dashboard = () => {
 
       const totals = data.reduce(
         (acc, curr) => {
-          acc.total_assigned_leads += parseInt(curr.total_assigned_leads, 10) || 0;
+          acc.total_assigned_leads += parseInt(curr.total_assigned ?? curr.assigned ?? curr.total_assigned_leads, 10) || 0;
           acc.total_tagged += parseInt(curr.tagged, 10) || 0;
-          acc.tagged_today += parseInt(curr.tagged_today_per_user, 10) || 0;
+          acc.tagged_today += parseInt(curr.tagged_today_per_user ?? curr.tagged_today, 10) || 0;
           acc.assigned_today += parseInt(curr.assigned_today, 10) || 0;
+          acc.total_followup += parseInt(curr.total_followup, 10) || 0;
+          acc.total_followup_today += parseInt(curr.total_followup_today, 10) || 0;
+          acc.total_untagged += parseInt(curr.non_tagged, 10) || 0;
           acc.total_amount += parseFloat(curr.total_amount_till_now_per_user) || 0;
           acc.total_amount_collected_today += parseFloat(curr.total_amount_today_per_user) || 0;
-          acc.total_leads = parseInt(data[0]?.total_leads, 10) || 0;
-          acc.amount_this_month = Number(curr.amount_this_month) || 0;
+          acc.amount_this_month += Number(curr.amount_this_month) || 0;
           return acc;
         },
         {
@@ -99,12 +114,22 @@ const Dashboard = () => {
           total_tagged: 0,
           tagged_today: 0,
           assigned_today: 0,
+          total_followup: 0,
+          total_followup_today: 0,
+          total_untagged: 0,
           total_amount: 0,
           total_amount_collected_today: 0,
           amount_this_month: 0,
           total_leads: 0
         }
       );
+
+      // API used to embed total_leads on each row; fall back to assigned sum when missing
+      const responseTotalLeads =
+        parseInt(reportRes?.data?.total_leads, 10) ||
+        parseInt(data[0]?.total_leads, 10) ||
+        0;
+      totals.total_leads = responseTotalLeads || totals.total_assigned_leads;
 
       setSummaryData(totals);
     } catch (error) {
@@ -121,11 +146,49 @@ const Dashboard = () => {
     }
   }, [activeUserData]);
 
+  const funnelData = useMemo(() => {
+    const totalLeads = Number(summaryData.total_leads) || 0;
+    const tagged = Number(summaryData.total_tagged) || 0;
+    const followups = Number(summaryData.total_followup) || 0;
+    return [
+      { name: 'Total Leads', value: totalLeads, fill: FUNNEL_COLORS[0] },
+      { name: 'Tagged', value: tagged, fill: FUNNEL_COLORS[1] },
+      { name: 'Followups', value: followups, fill: FUNNEL_COLORS[2] },
+    ];
+  }, [summaryData]);
+
+  const funnelRates = useMemo(() => {
+    const totalLeads = Number(summaryData.total_leads) || 0;
+    const tagged = Number(summaryData.total_tagged) || 0;
+    const followups = Number(summaryData.total_followup) || 0;
+    const pct = (part, whole) => (whole > 0 ? ((part / whole) * 100).toFixed(1) : '0.0');
+    return {
+      taggedOfLeads: pct(tagged, totalLeads),
+      followupsOfTagged: pct(followups, tagged),
+      followupsOfLeads: pct(followups, totalLeads),
+    };
+  }, [summaryData]);
+
   const columns = useMemo(() => [
-    { Header: "Name", accessor: "name", width: 150 },
-    { Header: "Assigned", accessor: "total_assigned_leads", Cell: ({ value }) => value || 0, width: 80 },
+    {
+      Header: "Name",
+      accessor: "user_full_name",
+      Cell: ({ row }) => row.original.user_full_name || row.original.name || "N/A",
+      width: 150,
+    },
+    {
+      Header: "Assigned",
+      accessor: "total_assigned",
+      Cell: ({ row }) => row.original.total_assigned ?? row.original.assigned ?? row.original.total_assigned_leads ?? 0,
+      width: 80,
+    },
     { Header: "Tagged", accessor: "tagged", Cell: ({ value }) => value || 0, width: 80 },
-    { Header: "Tagged Today", accessor: "tagged_today_per_user", Cell: ({ value }) => value || 0, width: 100 },
+    {
+      Header: "Tagged Today",
+      accessor: "tagged_today_per_user",
+      Cell: ({ row }) => row.original.tagged_today_per_user ?? row.original.tagged_today ?? 0,
+      width: 100,
+    },
     { Header: "Untagged", accessor: "non_tagged", Cell: ({ value }) => value || 0, width: 90 },
     { Header: "Total Collection", accessor: "total_amount_till_now_per_user", Cell: ({ value }) => value ? formatNumber(value) : '₹0', width: 130 },
     { Header: "Today Collection", accessor: "total_amount_today_per_user", Cell: ({ value }) => value ? formatNumber(value) : '₹0', width: 130 },
@@ -175,6 +238,13 @@ const Dashboard = () => {
                 <FiGrid className="mr-1" size={14}/> Table
               </button>
               <button
+                onClick={() => setViewMode("funnel")}
+                className={`px-2 py-1 rounded-md text-sm font-medium flex items-center ${viewMode === "funnel" ? 'bg-white text-blue-600 shadow-sm' : 'text-gray-600 hover:text-gray-800'}`}
+                aria-label="Funnel View"
+              >
+                <FiFilter className="mr-1" size={14}/> Funnel
+              </button>
+              <button
                 onClick={() => setViewMode("transaction")}
                 className={`px-2 py-1 rounded-md text-sm font-medium flex items-center ${viewMode === "transaction" ? 'bg-white text-blue-600 shadow-sm' : 'text-gray-600 hover:text-gray-800'}`}
                 aria-label="Transaction View"
@@ -185,10 +255,12 @@ const Dashboard = () => {
           </div>
 
           {/* Summary Cards */}
-          <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-3 gap-3 mb-4">
+          <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3 mb-4">
             <InfoCard title="Total Leads" value={summaryData.total_leads || 0} icon={<FiUsers size={18} />} />
             <InfoCard title="Assigned" value={summaryData.total_assigned_leads || 0} icon={<FiTarget size={18} />} />
             <InfoCard title="Tagged" value={summaryData.total_tagged || 0} icon={<FiCheckSquare size={18} />} />
+            <InfoCard title="Untagged" value={summaryData.total_untagged || 0} icon={<FiUserX size={18} />} />
+            <InfoCard title="Total Followups" value={summaryData.total_followup || 0} icon={<FiBell size={18} />} />
             <InfoCard title="Total Collection" value={formatNumber(summaryData.total_amount)} icon={<FiDollarSign size={18} />} />
             <InfoCard title="This Month" value={formatNumber(summaryData.amount_this_month)} icon={<FiCalendar size={18} />} />
             <InfoCard title="Today Collection" value={formatNumber(summaryData.total_amount_collected_today)} icon={<FiClock size={18} />} />
@@ -266,6 +338,63 @@ const Dashboard = () => {
                   </div>
                 )}
               </>
+            )}
+
+            {viewMode === 'funnel' && (
+              <div className="p-4">
+                <h2 className="text-sm font-semibold text-gray-800 mb-1">Lead Conversion Funnel</h2>
+                <p className="text-xs text-gray-500 mb-4">
+                  Total leads → tagged → followups generated from tagged leads
+                </p>
+                <div className="w-full h-[420px]">
+                  <ResponsiveContainer width="100%" height="100%">
+                    <FunnelChart margin={{ top: 16, right: 120, bottom: 16, left: 16 }}>
+                      <Tooltip
+                        formatter={(value, name) => [Number(value).toLocaleString('en-IN'), name]}
+                      />
+                      <Funnel
+                        dataKey="value"
+                        data={funnelData}
+                        isAnimationActive
+                        layout="vertical"
+                        lastShapeType="triangle"
+                      >
+                        {funnelData.map((entry, index) => (
+                          <Cell key={`funnel-cell-${index}`} fill={entry.fill} />
+                        ))}
+                        <LabelList
+                          position="right"
+                          fill="#374151"
+                          stroke="none"
+                          dataKey="name"
+                          className="text-xs"
+                        />
+                        <LabelList
+                          position="center"
+                          fill="#ffffff"
+                          stroke="none"
+                          dataKey="value"
+                          formatter={(value) => Number(value).toLocaleString('en-IN')}
+                        />
+                      </Funnel>
+                    </FunnelChart>
+                  </ResponsiveContainer>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 mt-2">
+                  <div className="rounded-md border border-gray-200 bg-gray-50 p-3">
+                    <div className="text-xs text-gray-500 uppercase">Tagged / Leads</div>
+                    <div className="text-lg font-semibold text-gray-900">{funnelRates.taggedOfLeads}%</div>
+                  </div>
+                  <div className="rounded-md border border-gray-200 bg-gray-50 p-3">
+                    <div className="text-xs text-gray-500 uppercase">Followups / Tagged</div>
+                    <div className="text-lg font-semibold text-gray-900">{funnelRates.followupsOfTagged}%</div>
+                  </div>
+                  <div className="rounded-md border border-gray-200 bg-gray-50 p-3">
+                    <div className="text-xs text-gray-500 uppercase">Followups / Leads</div>
+                    <div className="text-lg font-semibold text-gray-900">{funnelRates.followupsOfLeads}%</div>
+                  </div>
+                </div>
+              </div>
             )}
 
             {viewMode === 'transaction' && (
